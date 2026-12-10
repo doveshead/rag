@@ -4,7 +4,13 @@ import os
 
 from dotenv import load_dotenv
 from openai import OpenAI
-from FlagEmbedding import BGEM3FlagModel
+
+from importlib import import_module
+
+RAGRetriever = import_module(
+    "09_rerank_search"
+).RAGRetriever
+
 from qdrant_client import QdrantClient
 
 
@@ -46,23 +52,7 @@ if not API_KEY or not BASE_URL or not LLM_MODEL:
 # 2. 初始化本地模型与数据库
 # =========================================
 
-print("正在加载本地 BGE-M3 模型...")
-
-embedding_model = BGEM3FlagModel(
-    EMBEDDING_MODEL,
-    use_fp16=False
-)
-
-print("连接 Qdrant 数据库...")
-
-qdrant = QdrantClient(url=QDRANT_URL)
-
-if not qdrant.collection_exists(COLLECTION_NAME):
-    raise RuntimeError(
-        f"Collection 不存在：{COLLECTION_NAME}"
-    )
-
-print("初始化大模型 API 客户端...")
+retriever = RAGRetriever()
 
 llm_client = OpenAI(
     api_key=API_KEY,
@@ -76,52 +66,11 @@ llm_client = OpenAI(
 # 3. 检索本地知识库
 # =========================================
 
-def retrieve_documents(question, top_k=TOP_K):
-    """把问题向量化，然后查询 Qdrant"""
-
-    output = embedding_model.encode(
-        [question],
-        return_dense=True,
-        return_sparse=False,
-        return_colbert_vecs=False
+def retrieve_documents(question, top_k=5):
+    return retriever.search(
+        question,
+        top_k=top_k
     )
-
-    question_vector = (
-        output["dense_vecs"][0].tolist()
-    )
-
-    response = qdrant.query_points(
-        collection_name=COLLECTION_NAME,
-        query=question_vector,
-        limit=top_k,
-        with_payload=True
-    )
-
-    documents = []
-
-    for point in response.points:
-
-        payload = point.payload or {}
-        text = payload.get("text", "").strip()
-
-        if not text:
-            continue
-
-        documents.append({
-            "filename": payload.get(
-                "filename", "未知文件"
-            ),
-            "document_id": payload.get(
-                "document_id", ""
-            ),
-            "chunk_index": payload.get(
-                "chunk_index", ""
-            ),
-            "text": text,
-            "score": float(point.score)
-        })
-
-    return documents
 
 
 # =========================================
